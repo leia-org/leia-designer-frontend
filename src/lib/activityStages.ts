@@ -146,7 +146,8 @@ export function getActivityReplicationBlocker(experiment: Experiment): string | 
     if (!leias.length) {
       return "Add at least one LEIA before replicating";
     }
-    if (experiment.orchestration?.mode === "multi") {
+    const legacyMode = (experiment as Experiment & { orchestration?: { mode?: string } }).orchestration?.mode;
+    if (legacyMode === "multi") {
       if (leias.length < 2) {
         return "MultiLEIA requires at least two LEIAs";
       }
