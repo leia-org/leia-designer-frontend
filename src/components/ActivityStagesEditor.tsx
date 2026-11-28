@@ -9,7 +9,7 @@ import type { ActivityStage, Experiment, StageOutput } from "../models/Experimen
 import {
   getStageOutputSource,
   STAGE_OUTPUT_PATTERNS,
-  stageHasTranscriptionMode,
+  stageHasEmptyTranscription,
 } from "../lib/activityStages";
 
 const STAGE_OUTPUTS: ReadonlyArray<{
@@ -29,6 +29,12 @@ const STAGE_OUTPUTS: ReadonlyArray<{
     label: "Source of submitted solution output",
     summary: "Submitted solution",
     pattern: STAGE_OUTPUT_PATTERNS.submitedSolution,
+  },
+  {
+    key: "problem",
+    label: "Source of previous stage problem",
+    summary: "Problem",
+    pattern: STAGE_OUTPUT_PATTERNS.problem,
   },
 ];
 
@@ -54,6 +60,7 @@ export function ActivityStagesEditor({ experiment, onSaved }: ActivityStagesEdit
       outputSources: {
         conversation: getOutputSource(stage, "conversation"),
         submitedSolution: getOutputSource(stage, "submitedSolution"),
+        problem: getOutputSource(stage, "problem"),
         [output]: value || null,
       },
     });
@@ -71,6 +78,7 @@ export function ActivityStagesEditor({ experiment, onSaved }: ActivityStagesEdit
         outputSources: {
           conversation: keepEarlier(getOutputSource(stage, "conversation")),
           submitedSolution: keepEarlier(getOutputSource(stage, "submitedSolution")),
+          problem: keepEarlier(getOutputSource(stage, "problem")),
         },
       };
     }));
@@ -79,7 +87,7 @@ export function ActivityStagesEditor({ experiment, onSaved }: ActivityStagesEdit
   const add = () => {
     setDraft([...stages, {
       id: crypto.randomUUID(),
-      outputSources: { conversation: null, submitedSolution: null },
+      outputSources: { conversation: null, submitedSolution: null, problem: null },
       orchestration: {
         mode: "single", maxInternalTurns: 2,
         openingLeiaId: null, problemLeiaId: null, sharedTask: "",
@@ -115,10 +123,20 @@ export function ActivityStagesEditor({ experiment, onSaved }: ActivityStagesEdit
           id: entry.id,
           label: (typeof entry.leia === "object" && entry.leia?.metadata.name) || `LEIA ${entryIndex + 1}`,
         }));
-        const hasAnyReference = entries.some(({ leia }) => typeof leia === "object" &&
-          /{{\s*previousStage\b/.test(leia?.spec?.behaviour?.spec?.description ?? ""));
+        const getStageTemplates = (leia: unknown) => {
+          if (!leia || typeof leia !== "object") return [];
+          const spec = (leia as {
+            spec?: {
+              behaviour?: { spec?: { description?: string } };
+              rubric?: { spec?: { evaluationPrompt?: string } };
+            };
+          }).spec;
+          return [spec?.behaviour?.spec?.description ?? "", spec?.rubric?.spec?.evaluationPrompt ?? ""];
+        };
+        const hasAnyReference = entries.some(({ leia }) =>
+          getStageTemplates(leia).some((template) => /{{\s*previousStage\b/.test(template)));
         const referencedOutputs = STAGE_OUTPUTS.filter(({ pattern }) => entries.some(({ leia }) =>
-          typeof leia === "object" && pattern.test(leia?.spec?.behaviour?.spec?.description ?? "")));
+          getStageTemplates(leia).some((template) => pattern.test(template))));
         const flow = stage.orchestration;
         const publishedSourcesSummary = referencedOutputs.map(({ key, summary }) => {
           const sourceIndex = stages.findIndex(({ id }) => id === getOutputSource(stage, key));
@@ -158,15 +176,17 @@ export function ActivityStagesEditor({ experiment, onSaved }: ActivityStagesEdit
                         sourceId === stage.id ? null : sourceId;
                       const conversation = clearRemoved(getOutputSource(other, "conversation"));
                       const submitedSolution = clearRemoved(getOutputSource(other, "submitedSolution"));
+                      const problem = clearRemoved(getOutputSource(other, "problem"));
                       if (
                         other.outputSources?.conversation !== stage.id &&
-                        other.outputSources?.submitedSolution !== stage.id
+                        other.outputSources?.submitedSolution !== stage.id &&
+                        other.outputSources?.problem !== stage.id
                       ) {
                         return other;
                       }
                       return {
                         ...other,
-                        outputSources: { conversation, submitedSolution },
+                        outputSources: { conversation, submitedSolution, problem },
                       };
                     }))}>
                     <DeleteOutlineIcon fontSize="small" />
@@ -222,22 +242,28 @@ export function ActivityStagesEditor({ experiment, onSaved }: ActivityStagesEdit
                 {hasAnyReference && index === 0 && <Alert severity="error">Move this stage after its source stage.</Alert>}
                 {index > 0 && referencedOutputs.map(({ key, label }) => {
                   const sourceId = getOutputSource(stage, key);
+                  const sourceIndex = sourceId ? stages.findIndex(({ id }) => id === sourceId) : -1;
+                  const emptyTranscriptionSource =
+                    key === "conversation" &&
+                    Boolean(sourceId) &&
+                    stageHasEmptyTranscription(experiment, sourceId!);
                   return (
                     <TextField key={key} select size="small" label={label} value={sourceId ?? ""}
-                      disabled={saving} required error={!sourceId}
-                      helperText={!sourceId ? "Choose an earlier stage before publishing the activity." : undefined}
+                      disabled={saving} required error={!sourceId || emptyTranscriptionSource}
+                      helperText={
+                        !sourceId
+                          ? "Choose an earlier stage before publishing or replicating the activity."
+                          : emptyTranscriptionSource && sourceIndex >= 0
+                            ? `Add transcription chat messages to Stage ${sourceIndex + 1} before publishing or replicating.`
+                            : undefined
+                      }
                       onChange={(event) => changeOutputSource(stage, key, event.target.value)}>
                       <MenuItem value="">None</MenuItem>
-                      {stages.slice(0, index).map((earlier, earlierIndex) => {
-                        const disabledByTranscription =
-                          key === "conversation" && stageHasTranscriptionMode(experiment, earlier.id);
-                        return (
-                          <MenuItem key={earlier.id} value={earlier.id} disabled={disabledByTranscription}>
-                            Stage {earlierIndex + 1}
-                            {disabledByTranscription ? " (transcription mode)" : ""}
-                          </MenuItem>
-                        );
-                      })}
+                      {stages.slice(0, index).map((earlier, earlierIndex) => (
+                        <MenuItem key={earlier.id} value={earlier.id}>
+                          Stage {earlierIndex + 1}
+                        </MenuItem>
+                      ))}
                     </TextField>
                   );
                 })}
