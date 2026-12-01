@@ -1427,9 +1427,9 @@ export const MyActivities: React.FC = () => {
               {experiments?.map((experiment, experimentIndex) => {
                 const isOwner = (typeof experiment.user === "string" ? experiment.user : experiment.user.id) === user?.id;
                 const expanded = expandedExperiments.has(experiment.id);
-                const hasMultiStage = experiment.stages.some(
+                const hasMultiStage = experiment.stages?.some(
                   (stage) => stage.orchestration?.mode === "multi",
-                );
+                ) ?? false;
                 const replicationBlocker = getActivityReplicationBlocker(experiment);
 
                 return (
@@ -1539,9 +1539,10 @@ export const MyActivities: React.FC = () => {
                           <Stack divider={<Box sx={{ borderTop: 1, borderColor: "divider" }} />}>
                             {experiment.leias.map((leiaConfig, leiaIndex) => {
                               const leia = typeof leiaConfig.leia === "object" ? leiaConfig.leia : null;
-                              const stageIndex = experiment.stages.findIndex(({ id }) => id === leiaConfig.stageId);
+                              const stages = experiment.stages ?? [];
+                              const stageIndex = stages.findIndex(({ id }) => id === leiaConfig.stageId);
                               const stageIsMulti =
-                                experiment.stages[stageIndex]?.orchestration?.mode === "multi";
+                                stages[stageIndex]?.orchestration?.mode === "multi";
                               const conversationDependents = getDependentStagesForConversation(
                                 experiment,
                                 leiaConfig.stageId,
