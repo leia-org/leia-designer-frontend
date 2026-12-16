@@ -9,7 +9,13 @@ import { z } from "zod";
 import { ToastContainer, toast } from "react-toastify";
 import { LeiaViewModal } from "../components/LeiaViewModal";
 import { TranscriptionView } from "../components/TranscriptionView";
-import { ActivityOrchestrationEditor } from "../components/ActivityOrchestrationEditor";
+import { ActivityStagesEditor } from "../components/ActivityStagesEditor";
+import {
+  getActivityReplicationBlocker,
+  getDependentStagesForConversation,
+  hasTranscriptionMessages,
+  leiaUsesPreviousStageOutputs,
+} from "../lib/activityStages";
 import { ActivityListSkeleton } from "../components/ActivityListSkeleton";
 import { useNavigate, useLocation } from "react-router-dom";
 import Editor from "@monaco-editor/react";
@@ -45,6 +51,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Fade,
   IconButton,
   InputAdornment,
   MenuItem,
@@ -60,6 +67,8 @@ import "../styles/monaco-tooltip-fix.css";
 import { driver } from "driver.js";
 import "driver.js/dist/driver.css";
 import { useDebounce } from "../hooks/useDebounce";
+import { useApiKeys } from "../hooks/useApiKeys";
+import { useProviders } from "../hooks/useProviders";
 
 interface TranscriptionMessage {
   text: string;
@@ -81,6 +90,18 @@ const TranscriptionArraySchema = z
 export const MyActivities: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const {
+    apiKeys,
+    isLoading: isApiKeysLoading,
+    error: apiKeysError,
+    getDefaultKey,
+  } = useApiKeys();
+  const {
+    defaultModel,
+    apiKeyProvidersMapped,
+    providerProviderModuleMap,
+    isLoading: isProvidersLoading,
+  } = useProviders();
   const [ownedOnly, setOwnedOnly] = useState(false);
   const requestGeneration = useRef(0);
   const invalidateRequests = useCallback(() => { requestGeneration.current++; }, []);
@@ -371,7 +392,7 @@ export const MyActivities: React.FC = () => {
                 smoothScroll: true,
                 allowClose: true,
                 showProgress: true,
-                progressText: "Paso {{current}} de {{total}}",
+                progressText: "Step {{current}} of {{total}}",
                 steps: [
             {
           element: "#activities",
@@ -456,7 +477,7 @@ export const MyActivities: React.FC = () => {
     leiaConfigId: string
   ) => {
     try {
-      await api.delete(
+      const response = await api.delete<Experiment>(
         `/api/v1/experiments/${experimentId}/leias/${leiaConfigId}`
       );
 
@@ -464,12 +485,7 @@ export const MyActivities: React.FC = () => {
         (prev) =>
           prev?.map((exp) => {
             if (exp.id === experimentId) {
-              return {
-                ...exp,
-                leias: exp.leias.filter(
-                  (leiaConfig) => leiaConfig.id !== leiaConfigId
-                ),
-              };
+              return response.data;
             }
             return exp;
           }) || null
@@ -666,6 +682,34 @@ export const MyActivities: React.FC = () => {
     }
   };
 
+  const resolveTranscriptionRunnerConfiguration = useCallback(
+    (leia: Leia): { modelName: string; apiKeyId: string } | null => {
+      const activeKeys = apiKeys.filter((key) => key.isActive !== false);
+      const requiresTools =
+        Array.isArray(leia.spec?.problem?.spec?.widgets) &&
+        leia.spec.problem.spec.widgets.length > 0;
+      const toolCapableProviders = Object.entries(providerProviderModuleMap || {})
+        .filter(([, moduleName]) => moduleName === "openai-responses")
+        .map(([provider]) => provider);
+      const candidateKeys = requiresTools
+        ? activeKeys.filter((key) => toolCapableProviders.includes(key.provider))
+        : activeKeys;
+      const defaultKey = getDefaultKey();
+      const key =
+        defaultKey && candidateKeys.some((candidate) => candidate.id === defaultKey.id)
+          ? defaultKey
+          : candidateKeys[0] ?? null;
+      if (!key) return null;
+
+      const providerModels = apiKeyProvidersMapped[key.provider] || [];
+      const modelName = [key.model, defaultModel, ...providerModels].find(
+        (model): model is string => Boolean(model && providerModels.includes(model)),
+      );
+      return modelName ? { modelName, apiKeyId: key.id } : null;
+    },
+    [apiKeyProvidersMapped, apiKeys, defaultModel, getDefaultKey, providerProviderModuleMap],
+  );
+
   const handleCreateTranscriptionManually = async (
     experimentId: string,
     leiaConfigId: string,
@@ -675,12 +719,39 @@ export const MyActivities: React.FC = () => {
       return;
     }
 
+    if (isApiKeysLoading || isProvidersLoading) {
+      toast.info("Loading API keys and models, please try again in a moment", {
+        position: "bottom-right",
+        autoClose: 3000,
+      });
+      return;
+    }
+
+    const hasActiveApiKeys = apiKeys.some((key) => key.isActive !== false);
+    if (!apiKeysError && !hasActiveApiKeys) {
+      toast.error("Configure an API key before generating a transcription", {
+        position: "bottom-right",
+        autoClose: 3000,
+      });
+      return;
+    }
+
+    const runnerConfiguration = resolveTranscriptionRunnerConfiguration(leiaConfig.leia);
+    if (!runnerConfiguration) {
+      toast.error("No compatible API key and model available to start this transcription chat", {
+        position: "bottom-right",
+        autoClose: 3000,
+      });
+      return;
+    }
+
     const transcriptionKey = `${experimentId}-${leiaConfigId}`;
     setInitializingTranscriptionChat(transcriptionKey);
 
     try {
       const response = await api.post("/api/v1/runner/initialize", {
         spec: leiaConfig.leia.spec,
+        runnerConfiguration,
       });
       const { sessionId } = response.data || {};
       if (sessionId) {
@@ -701,8 +772,12 @@ export const MyActivities: React.FC = () => {
           },
         });
       }
-    } catch {
-      toast.error("Failed to create transcription session", {
+    } catch (error) {
+      const apiMessage =
+        error && typeof error === "object" && "response" in error
+          ? (error as { response?: { data?: { message?: string } } }).response?.data?.message
+          : undefined;
+      toast.error(apiMessage || "Failed to create transcription session", {
         position: "bottom-right",
         autoClose: 3000,
       });
@@ -1348,10 +1423,14 @@ export const MyActivities: React.FC = () => {
           </Typography>
         </Stack>
           ) : (
-            <Stack spacing={1.5}>
+            <Stack id="activities" spacing={1.5}>
               {experiments?.map((experiment, experimentIndex) => {
                 const isOwner = (typeof experiment.user === "string" ? experiment.user : experiment.user.id) === user?.id;
                 const expanded = expandedExperiments.has(experiment.id);
+                const hasMultiStage = experiment.stages?.some(
+                  (stage) => stage.orchestration?.mode === "multi",
+                ) ?? false;
+                const replicationBlocker = getActivityReplicationBlocker(experiment);
 
                 return (
                   <Paper
@@ -1392,7 +1471,7 @@ export const MyActivities: React.FC = () => {
                         </Stack>
                       </Box>
                       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                        {experiment.orchestration?.mode === "multi" && (
+                        {hasMultiStage && (
                           <Chip label="MultiLEIA" color="primary" size="small" variant="outlined" />
                         )}
                         {experiment.isPublished && <Chip label="Published" color="success" size="small" />}
@@ -1418,9 +1497,20 @@ export const MyActivities: React.FC = () => {
                             </Button>
                           </>
                         )}
-                        <Button size="small" color="secondary" variant="contained" startIcon={<ContentCopyIcon />} onClick={() => handleFastReplication(experiment.id)}>
-                          Replicate
-                        </Button>
+                        <Tooltip title={replicationBlocker ?? ""}>
+                          <span>
+                            <Button
+                              size="small"
+                              color="secondary"
+                              variant="contained"
+                              startIcon={<ContentCopyIcon />}
+                              disabled={Boolean(replicationBlocker)}
+                              onClick={() => handleFastReplication(experiment.id)}
+                            >
+                              Replicate
+                            </Button>
+                          </span>
+                        </Tooltip>
                         <IconButton
                           aria-label={expanded ? "Collapse activity" : "Expand activity"}
                           onClick={() => toggleExperiment(experiment.id)}
@@ -1432,7 +1522,7 @@ export const MyActivities: React.FC = () => {
 
                     <Collapse in={expanded}>
                       <Box sx={{ borderTop: 1, borderColor: "divider" }}>
-                        <ActivityOrchestrationEditor
+                        <ActivityStagesEditor
                           experiment={experiment}
                           onSaved={(updatedExperiment) =>
                             setExperiments((previous) =>
@@ -1449,6 +1539,24 @@ export const MyActivities: React.FC = () => {
                           <Stack divider={<Box sx={{ borderTop: 1, borderColor: "divider" }} />}>
                             {experiment.leias.map((leiaConfig, leiaIndex) => {
                               const leia = typeof leiaConfig.leia === "object" ? leiaConfig.leia : null;
+                              const stages = experiment.stages ?? [];
+                              const stageIndex = stages.findIndex(({ id }) => id === leiaConfig.stageId);
+                              const stageIsMulti =
+                                stages[stageIndex]?.orchestration?.mode === "multi";
+                              const conversationDependents = getDependentStagesForConversation(
+                                experiment,
+                                leiaConfig.stageId,
+                              );
+                              const usesPreviousStage = leiaUsesPreviousStageOutputs(leia);
+                              const transcriptionDisabledReason = stageIsMulti
+                                ? "Transcription mode is unavailable in MultiLEIA stages."
+                                : usesPreviousStage
+                                  ? "Transcription unavailable because this LEIA uses outputs from an earlier stage."
+                                  : "";
+                              const missingRequiredTranscriptionMessages =
+                                leiaConfig.configuration?.mode === "transcription" &&
+                                conversationDependents.length > 0 &&
+                                !hasTranscriptionMessages(leiaConfig);
                               const leiaKey = experiment.id + "-" + leiaConfig.id;
                               const hasTranscription =
                                 Boolean(leiaConfig.configuration?.data?.messages) ||
@@ -1462,6 +1570,9 @@ export const MyActivities: React.FC = () => {
                                     <Stack direction={{ xs: "column", md: "row" }} alignItems={{ md: "center" }} justifyContent="space-between" spacing={1.5}>
                                       <Stack direction="row" alignItems="center" spacing={1}>
                                         <Typography variant="subtitle2">{leia?.metadata?.name || "LEIA " + String(leiaIndex + 1)}</Typography>
+                                        {stageIndex >= 0 && (
+                                          <Chip size="small" label={`Stage ${stageIndex + 1}`} />
+                                        )}
                                         {leia && (
                                           <Tooltip title="View LEIA content">
                                             <IconButton
@@ -1483,22 +1594,62 @@ export const MyActivities: React.FC = () => {
                                               label="Mode"
                                               size="small"
                                               value={leiaConfig.configuration.mode}
-                                              onChange={(event) =>
-                                                handleUpdateExperimentLeiaMode(
+                                              onChange={(event) => {
+                                                if (event.target.value === "transcription" && transcriptionDisabledReason) {
+                                                  return;
+                                                }
+                                                void handleUpdateExperimentLeiaMode(
                                                   experiment.id,
                                                   leiaConfig.id,
                                                   leiaConfig,
                                                   event.target.value,
-                                                )
-                                              }
+                                                );
+                                              }}
                                               sx={{ minWidth: 150 }}
                                             >
                                               <MenuItem value="standard">standard</MenuItem>
                                               <MenuItem
                                                 value="transcription"
-                                                disabled={experiment.orchestration?.mode === "multi"}
+                                                disabled={Boolean(transcriptionDisabledReason)}
+                                                disableRipple={Boolean(transcriptionDisabledReason)}
+                                                sx={
+                                                  transcriptionDisabledReason
+                                                    ? {
+                                                        "&.Mui-disabled": {
+                                                          pointerEvents: "auto",
+                                                          cursor: "not-allowed",
+                                                          p: 0,
+                                                          "&:hover": { backgroundColor: "transparent" },
+                                                        },
+                                                      }
+                                                    : undefined
+                                                }
                                               >
-                                                transcription
+                                                {transcriptionDisabledReason ? (
+                                                  <Tooltip
+                                                    title={transcriptionDisabledReason}
+                                                    placement="right"
+                                                    arrow
+                                                    disableInteractive
+                                                    slots={{ transition: Fade }}
+                                                    slotProps={{ transition: { timeout: 120 } }}
+                                                  >
+                                                    <Box
+                                                      component="span"
+                                                      sx={{
+                                                        display: "flex",
+                                                        alignItems: "center",
+                                                        width: "100%",
+                                                        px: 2,
+                                                        py: 0.75,
+                                                      }}
+                                                    >
+                                                      transcription
+                                                    </Box>
+                                                  </Tooltip>
+                                                ) : (
+                                                  "transcription"
+                                                )}
                                               </MenuItem>
                                             </TextField>
                                           )
@@ -1665,6 +1816,14 @@ export const MyActivities: React.FC = () => {
                                               </Button>
                                             </Stack>
                                           </Stack>
+                                        )}
+
+                                        {missingRequiredTranscriptionMessages && (
+                                          <Alert severity="error">
+                                            Add transcription chat messages because{" "}
+                                            {conversationDependents.map((n) => `Stage ${n}`).join(", ")}{" "}
+                                            {conversationDependents.length === 1 ? "uses" : "use"} this stage&apos;s conversation.
+                                          </Alert>
                                         )}
 
                                         <Alert severity="warning" icon={<WarningAmberOutlinedIcon fontSize="inherit" />}>

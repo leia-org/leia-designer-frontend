@@ -44,6 +44,7 @@ import {
 } from "../lib/avatar";
 import InfographicViewer from "./InfographicViewer";
 import { Avatar } from "./shared/Avatar";
+import { RubricPreview } from "./RubricPreview";
 
 const SyntaxHighlighter = lazy(() =>
   import("react-syntax-highlighter").then((module) => ({ default: module.Prism })),
@@ -89,13 +90,48 @@ const ContentSection = ({ title, children }: { title: string; children: React.Re
   </Stack>
 );
 
+const DYNAMIC_LABELS: Record<string, { title: string; primaryField?: string }> = {
+  leiaSpeaksFirst: { title: "LEIA Speaks First", primaryField: "firstMessage" },
+  stoppingCondition: { title: "Stopping Condition", primaryField: "condition" },
+};
+
+function formatDynamicName(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/^./, (ch) => ch.toUpperCase());
+}
+
+function getConfiguredDynamics(
+  conversationDynamics?: Leia["spec"]["behaviour"]["spec"]["conversationDynamics"],
+): Array<{ key: string; title: string; details: string[] }> {
+  if (!conversationDynamics || typeof conversationDynamics !== "object") return [];
+  return Object.entries(conversationDynamics).flatMap(([key, dynamic]) => {
+    if (!dynamic?.enabled) return [];
+    const meta = DYNAMIC_LABELS[key];
+    const title = meta?.title ?? formatDynamicName(key);
+    const config: Record<string, unknown> = dynamic.config ?? {};
+    const details: string[] = [];
+    const primaryValue = meta?.primaryField ? config[meta.primaryField] : undefined;
+    if (typeof primaryValue === "string" && primaryValue.trim()) {
+      details.push(primaryValue);
+    } else {
+      for (const [fieldKey, value] of Object.entries(config)) {
+        if (typeof value === "string" && value.trim()) {
+          details.push(`${formatDynamicName(fieldKey)}: ${value}`);
+        }
+      }
+    }
+    return [{ key, title, details }];
+  });
+}
+
 interface LeiaViewModalProps {
   leia: Leia | null;
   isOpen: boolean;
   onClose: () => void;
 }
 
-type ViewMode = "problem" | "persona" | "behaviour" | "infographics";
+type ViewMode = "problem" | "persona" | "behaviour" | "rubric" | "infographics";
 
 function getUserId(value: unknown): string | null {
   if (typeof value === "string") return value;
@@ -174,6 +210,7 @@ export const LeiaViewModal: React.FC<LeiaViewModalProps> = memo(({ leia, isOpen,
   const problem = problemResource?.spec;
   const persona = personaResource?.spec;
   const behaviour = displayLeia.spec?.behaviour?.spec;
+  const rubric = displayLeia.spec?.rubric;
   const isAdmin = user?.role === "admin";
   const canViewBehaviour = isAdmin || user?.role === "advanced";
   const canRegenerateLeia = isAdmin || getUserId(displayLeia.user) === user?.id;
@@ -389,6 +426,7 @@ export const LeiaViewModal: React.FC<LeiaViewModalProps> = memo(({ leia, isOpen,
         <Tab value="problem" icon={<ExtensionOutlinedIcon fontSize="small" />} iconPosition="start" label="Problem" />
         <Tab value="persona" icon={<PersonOutlineIcon fontSize="small" />} iconPosition="start" label="Persona" />
         {canViewBehaviour && <Tab value="behaviour" icon={<PsychologyOutlinedIcon fontSize="small" />} iconPosition="start" label="Behaviour" />}
+        {rubric && <Tab value="rubric" icon={<FactCheckOutlinedIcon fontSize="small" />} iconPosition="start" label="Rubric" />}
         <Tab value="infographics" icon={<InsertChartOutlinedIcon fontSize="small" />} iconPosition="start" label="Infographics" />
       </Tabs>
       <DialogContent sx={{ py: 3, display: "flex", flexDirection: "column" }}>
@@ -499,6 +537,45 @@ export const LeiaViewModal: React.FC<LeiaViewModalProps> = memo(({ leia, isOpen,
               </ContentSection>
             )}
             {behaviour?.tooltip && <ContentSection title="Initial Tooltip"><Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{behaviour.tooltip}</Typography></ContentSection>}
+            {(() => {
+              const configuredDynamics = getConfiguredDynamics(behaviour?.conversationDynamics);
+              if (configuredDynamics.length === 0) return null;
+              return (
+                <ContentSection title="Conversation Dynamics">
+                  <Stack spacing={1.5}>
+                    {configuredDynamics.map((dynamic) => (
+                      <Box key={dynamic.key}>
+                        <Typography variant="overline" sx={{ display: "block", color: "text.secondary" }}>
+                          {dynamic.title}
+                        </Typography>
+                        {dynamic.details.length > 0 ? (
+                          dynamic.details.map((detail, idx) => (
+                            <Typography
+                              key={`${dynamic.key}-${idx}`}
+                              variant="body2"
+                              sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+                            >
+                              {detail}
+                            </Typography>
+                          ))
+                        ) : (
+                          <Typography variant="body2" color="text.secondary">
+                            Enabled
+                          </Typography>
+                        )}
+                      </Box>
+                    ))}
+                  </Stack>
+                </ContentSection>
+              );
+            })()}
+          </Stack>
+        )}
+
+        {viewMode === "rubric" && rubric && (
+          <Stack spacing={2.5}>
+            <Typography variant="subtitle1" fontWeight={700}>{rubric.metadata.name}</Typography>
+            <RubricPreview spec={rubric.spec} />
           </Stack>
         )}
 
