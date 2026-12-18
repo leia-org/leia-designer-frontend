@@ -42,6 +42,7 @@ import type { Leia, Persona, Problem, Behaviour, Label } from "../models/Leia";
 import type { Rubric } from "../models/Rubric";
 import { ToastContainer, toast } from "react-toastify";
 import { LeiaViewModal } from "../components/LeiaViewModal";
+import { PublishLeiaButton } from "../components/PublishLeiaButton";
 import { DeleteLeiaModal } from "../components/DeleteLeiaModal";
 import { AddLeiaToAnActivity } from "../components/AddLeiaToAnActivity";
 import { useAuth } from "../context";
@@ -1482,6 +1483,11 @@ export const LeiaSearch: React.FC = () => {
                                 Quick replication
                               </Button>
                             )}
+                            <PublishLeiaButton
+                              leia={leia}
+                              role={user?.role}
+                              onPublished={() => setRetry(previous => !previous)}
+                            />
                             {canManageLabels && (
                               <Button size="small" onClick={() => setOpenLabelModalLeia(leia)}>
                                 + Label
