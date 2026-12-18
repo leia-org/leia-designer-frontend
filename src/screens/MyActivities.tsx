@@ -20,6 +20,7 @@ import { ActivityListSkeleton } from "../components/ActivityListSkeleton";
 import { useNavigate, useLocation } from "react-router-dom";
 import Editor from "@monaco-editor/react";
 import AddIcon from "@mui/icons-material/Add";
+import PublishOutlinedIcon from "@mui/icons-material/PublishOutlined";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import BusinessCenterOutlinedIcon from "@mui/icons-material/BusinessCenterOutlined";
 import ExtensionOutlinedIcon from "@mui/icons-material/ExtensionOutlined";
@@ -128,6 +129,7 @@ export const MyActivities: React.FC = () => {
   const [preloadModal, setPreloadModal] = useState(false);
 
   // Publishing state
+  const [activityToPublish, setActivityToPublish] = useState<Experiment | null>(null);
   const [publishingExperiments, setPublishingExperiments] = useState<
     Set<string>
   >(new Set());
@@ -1170,6 +1172,31 @@ export const MyActivities: React.FC = () => {
       <ToastContainer />
 
       <Dialog
+        open={Boolean(activityToPublish)}
+        onClose={() => setActivityToPublish(null)}
+        maxWidth="xs"
+      >
+        <DialogTitle>Publish activity?</DialogTitle>
+        <DialogContent>
+          <strong>{activityToPublish?.name}</strong> will become public. Once published,
+          the activity cannot be edited or made private again.
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setActivityToPublish(null)}>Cancel</Button>
+          <Button
+            variant="contained"
+            onClick={() => {
+              if (!activityToPublish) return;
+              setActivityToPublish(null);
+              void publishExperiment(activityToPublish);
+            }}
+          >
+            Publish activity
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
         open={showCreateModal}
         onClose={() => {
           setShowCreateModal(false);
@@ -1480,9 +1507,9 @@ export const MyActivities: React.FC = () => {
                             {user?.role === "admin" && <Button
                               size="small"
                               variant="contained"
-                              onClick={() => publishExperiment(experiment)}
+                              onClick={() => setActivityToPublish(experiment)}
                               disabled={publishingExperiments.has(experiment.id)}
-                              startIcon={publishingExperiments.has(experiment.id) ? <CircularProgress color="inherit" size={14} /> : <AddIcon />}
+                              startIcon={publishingExperiments.has(experiment.id) ? <CircularProgress color="inherit" size={14} /> : <PublishOutlinedIcon />}
                             >
                               {publishingExperiments.has(experiment.id) ? "Publishing..." : "Publish"}
                             </Button>}

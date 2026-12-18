@@ -37,8 +37,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('MyActivities Replicate button guard', () => {
-  test('disables Replicate for activities with empty stages or unresolved stage outputs and enables it when valid', async () => {
+describe('MyActivities actions', () => {
+  const renderActivities = async () => {
     const activities: Experiment[] = [
       {
         id: 'exp-empty-stage',
@@ -111,7 +111,26 @@ describe('MyActivities Replicate button guard', () => {
     );
 
     await waitFor(() => expect(screen.getByText('Valid staged activity')).toBeTruthy());
+  };
 
+  test('only publishes the selected activity after confirmation', async () => {
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({ data: { isPublished: true } });
+    await renderActivities();
+    const publish = screen.getAllByRole('button', { name: 'Publish' })[2];
+    fireEvent.click(publish);
+    expect(screen.getByRole('dialog').textContent).toContain('Valid staged activity');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.click(publish);
+    fireEvent.click(screen.getByRole('button', { name: 'Publish activity' }));
+    expect(patch).toHaveBeenCalledOnce();
+    expect(patch).toHaveBeenCalledWith('/api/v1/experiments/exp-valid/publish');
+    expect(await screen.findByText('Published')).toBeTruthy();
+  });
+
+  test('disables Replicate for activities with empty stages or unresolved stage outputs and enables it when valid', async () => {
+    await renderActivities();
     const replicateButtons = screen.getAllByRole('button', { name: 'Replicate' }) as HTMLButtonElement[];
     expect(replicateButtons).toHaveLength(3);
     expect(replicateButtons[0].disabled).toBe(true);
