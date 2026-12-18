@@ -15,7 +15,7 @@ export function PublishLeiaButton({ leia, role, onPublished }: Props) {
   const [open, setOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
-  if (role !== "admin" || leia.isPublished !== false) return null;
+  if (role !== "admin" || leia.isPublished === true) return null;
 
   const publish = async () => {
     setPublishing(true);

@@ -15,6 +15,12 @@ test.each(["instructor", "advanced", undefined])("hides publication for %s", rol
   expect(screen.queryByText("Publish")).toBeNull();
 });
 
+test.each([undefined, null])("allows admins to publish legacy LEIAs with isPublished=%s", value => {
+  const legacy = { ...leia, isPublished: value } as unknown as Leia;
+  render(<PublishLeiaButton leia={legacy} role="admin" onPublished={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "Publish" })).toBeTruthy();
+});
+
 test("hides publication for public LEIAs", () => {
   render(<PublishLeiaButton leia={{ ...leia, isPublished: true }} role="admin" onPublished={vi.fn()} />);
   expect(screen.queryByText("Publish")).toBeNull();
