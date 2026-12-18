@@ -47,6 +47,13 @@ const preset = () => ({
 const call = (name, args = {}) => ({ toolCalls: [{ name, callId: name, arguments: JSON.stringify(args) }] });
 const inspect = () => [call("list_personas"), call("list_problems"), call("list_behaviours")];
 
+for (const component of ["persona", "problem", "behaviour"]) {
+  test(`Assistant rejects use_${component} outside the user's catalog`, async () => {
+    const e = editor();
+    await assert.rejects(e.turn([...inspect(), call(`use_${component}`, { id: "private-other" })]), new RegExp(`available ${component}`));
+  });
+}
+
 function editor({ config = preset(), canEdit = true, problems = [], behaviours = [] } = {}) {
   const requests = [];
   const chat = chatFixture({ config, canEdit, problems, behaviours });
